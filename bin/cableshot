@@ -127,10 +127,12 @@ screenshot() {
 }
 
 pull_one() {  # pull a phone file unless already here; prints the local path
+  # returns 0 = pulled, 1 = already here, 2 = pull failed (nothing saved)
   local remote=$1
   local local_path="$DIR/${remote:t}"
   [[ -e $local_path ]] && return 1
-  adb -s "$ID" pull -a "$remote" "$local_path" >/dev/null 2>&1 || return 1
+  adb -s "$ID" pull -a "$remote" "$local_path" >/dev/null 2>&1 && [[ -s $local_path ]] \
+    || { rm -f "$local_path"; return 2; }
   print -r -- "$local_path"
 }
 list_phone_pictures() {  # newest first, full paths
@@ -168,10 +170,16 @@ case $CMD in
   now) screenshot ;;
   last)
     android_only last
-    list_phone_pictures | head -n "${2:-1}" | while read -r f; do
-      if (( PATH_ONLY )); then pull_one "$f" || print -r -- "$DIR/${f:t}"
-      else p=$(pull_one "$f") && print "pulled: $p" || print "already here: $DIR/${f:t}"; fi
-    done ;;
+    failed=0
+    while read -r f; do
+      p=$(pull_one "$f"); rc=$?
+      case $rc in
+        0) (( PATH_ONLY )) && print -r -- "$p" || print "pulled: $p" ;;
+        1) (( PATH_ONLY )) && print -r -- "$DIR/${f:t}" || print "already here: $DIR/${f:t}" ;;
+        *) print -u2 "cableshot: could not pull $f"; failed=1 ;;
+      esac
+    done < <(list_phone_pictures | head -n "${2:-1}")
+    (( ! failed )) || exit 1 ;;
   watch)
     android_only watch
     print -u2 "cableshot: watching $NAME ($ID) → $DIR   (Ctrl-C to stop)"
@@ -183,7 +191,9 @@ case $CMD in
         [[ -n $f && -z ${seen[$f]:-} ]] || continue
         seen[$f]=1
         sleep 1   # let the phone finish writing the file
-        if p=$(pull_one "$f"); then
+        p=$(pull_one "$f"); rc=$?
+        (( rc == 2 )) && { unset "seen[$f]"; continue; }   # failed: retry on the next poll
+        if (( rc == 0 )); then
           (( PATH_ONLY )) && { print -r -- "$p"; continue; }
           copy_to_clipboard "$p"
           print "$(date +%H:%M:%S)  new: $p"
