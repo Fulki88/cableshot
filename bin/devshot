@@ -1,0 +1,188 @@
+#!/bin/zsh
+# devshot — get pictures from a phone, emulator or simulator onto this Mac.
+#
+#   devshot                     (nothing) show this help
+#   devshot <target>            screenshot now → saved + copied to the clipboard
+#   devshot now                 screenshot of the default device (see below)
+#   devshot [target] watch      Android: every screenshot/photo taken ON the phone lands here
+#   devshot [target] last [n]   Android: pull the last n screenshots/photos from the phone
+#   devshot list                show every device devshot can see
+#   devshot open                open the folder
+#
+# target (put it first):
+#   android | a     the real Android phone              ios | i     the real iPhone (ipad: iPad)
+#   emu     | e     an Android emulator                  sim | s     a booted iOS simulator
+#   or any serial / UDID / name from `devshot list` (part of a name is fine: "fold", "iPad")
+#   "now" / watch / last without a target: DEVSHOT_TARGET if set, else the real Android
+#   phone if one is plugged in, else the only other device.
+#
+# Options: -d <dir>  save somewhere else (default ~/Pictures/devshot)
+# Env: DEVSHOT_DIR, DEVSHOT_TARGET (default target), DEVSHOT_INTERVAL (watch poll s, default 2)
+
+set -u
+SELF=$0   # inside a zsh function $0 is the function name
+
+DIR="${DEVSHOT_DIR:-$HOME/Pictures/devshot}"
+INTERVAL="${DEVSHOT_INTERVAL:-2}"
+PHONE_DIRS=(/sdcard/DCIM/Screenshots /sdcard/Pictures/Screenshots /sdcard/DCIM/Camera)
+
+die() { print -u2 "devshot: $*"; exit 1; }
+usage() { sed -n '2,21p' "$SELF" | sed 's/^# \{0,1\}//'; }
+
+while getopts "d:h" opt; do
+  case $opt in
+    d) DIR=$OPTARG ;;
+    h) usage; exit 0 ;;
+    *) exit 2 ;;
+  esac
+done
+shift $((OPTIND - 1))
+
+# ---------- discovery: one line per device "kind<TAB>id<TAB>name" ----------
+android_rows() {
+  command -v adb >/dev/null || return 0
+  local s
+  for s in ${(f)"$(adb devices 2>/dev/null | awk 'NR>1 && $2=="device"{print $1}')"}; do
+    [[ -n $s ]] || continue
+    local name; name=$(adb -s "$s" shell getprop ro.product.model 2>/dev/null | tr -d '\r')
+    if [[ $s == emulator-* ]]; then
+      local avd; avd=$(adb -s "$s" emu avd name 2>/dev/null | head -1 | tr -d '\r')
+      print -r -- "emu	$s	${avd:-$name}"
+    else
+      print -r -- "android	$s	$name"
+    fi
+  done
+}
+sim_rows() {
+  xcrun simctl list devices booted 2>/dev/null | sed -nE 's/^ +(.+) \(([0-9A-F-]{36})\) \(Booted\).*/sim	\2	\1/p'
+}
+ios_rows() {
+  local f; f=$(mktemp -t devshot)
+  xcrun devicectl list devices --json-output "$f" >/dev/null 2>&1 || { rm -f "$f"; return 0; }
+  /usr/bin/python3 - "$f" <<'PY' 2>/dev/null
+import json, sys
+d = json.load(open(sys.argv[1]))
+for dev in d.get("result", {}).get("devices", []):
+    hw, props = dev.get("hardwareProperties", {}), dev.get("deviceProperties", {})
+    conn = dev.get("connectionProperties", {})
+    if hw.get("reality") != "physical" or conn.get("tunnelState") == "unavailable":
+        continue
+    print(f"ios\t{hw.get('udid', dev.get('identifier'))}\t{props.get('name', hw.get('marketingName', ''))}")
+PY
+  rm -f "$f"
+}
+all_rows() { android_rows; sim_rows; ios_rows; }
+
+# ---------- pick the target ----------
+pick() {  # $1 = target word or ""
+  local want=${1:-${DEVSHOT_TARGET:-}} rows matches
+  rows=(${(f)"$(all_rows)"})
+  (( ${#rows} )) || die "no device found (Android: USB debugging on? Simulator: booted? iPhone: unlocked + trusted?)"
+  case ${want:l} in
+    ""       ) matches=(${(M)rows:#android	*}); (( ${#matches} )) || matches=($rows) ;;
+    a|android) matches=(${(M)rows:#android	*}) ;;
+    e|emu|emulator) matches=(${(M)rows:#emu	*}) ;;
+    s|sim|simulator) matches=(${(M)rows:#sim	*}) ;;
+    i|ios|iphone) matches=(${(M)rows:#ios	*}); local ph=(${matches:#*[Ii][Pp]ad*}); (( ${#ph} )) && matches=($ph) ;;
+    ipad) matches=(${(M)rows:#ios	*[Ii][Pp]ad*}) ;;
+    *) local r; matches=(); for r in $rows; do [[ ${r:l} == *${want:l}* ]] && matches+=($r); done ;;
+  esac
+  (( ${#matches} )) || die "no '${want:-default}' device. Run: devshot list"
+  (( ${#matches} == 1 )) || { print -u2 "devshot: several match '${want:-default}':"; print -lu2 -- ${matches//	/   }; die "be more specific (a serial, UDID or part of the name)"; }
+  local parts=("${(@s:	:)matches[1]}")
+  KIND=$parts[1]; ID=$parts[2]; NAME=${parts[3]:-$parts[2]}
+}
+
+copy_to_clipboard() {  # PNG/JPEG file → macOS clipboard as an image
+  local f=$1 kind="«class PNGf»"
+  [[ $f == *.jp*g ]] && kind="JPEG picture"
+  osascript -e "set the clipboard to (read (POSIX file \"$f\") as $kind)" 2>/dev/null
+}
+saved() { copy_to_clipboard "$1" && print "saved + copied: $1" || print "saved: $1"; }
+
+screenshot() {
+  local out="$DIR/${${NAME// /-}//[^A-Za-z0-9._-]/}_$(date +%Y%m%d_%H%M%S).png"
+  case $KIND in
+    android|emu) adb -s "$ID" exec-out screencap -p > "$out" ;;
+    sim)         xcrun simctl io "$ID" screenshot "$out" >/dev/null 2>&1 ;;
+    ios)
+      command -v pymobiledevice3 >/dev/null || die "real-iPhone screenshots need pymobiledevice3:
+    pipx install pymobiledevice3   (or: python3 -m pip install --user pymobiledevice3)
+  and, on iOS 17+, once per login in another terminal:  sudo pymobiledevice3 remote tunneld
+  (Developer Mode must be on: Settings > Privacy & Security > Developer Mode)"
+      pymobiledevice3 developer dvt screenshot --udid "$ID" "$out" >/dev/null 2>&1 \
+        || pymobiledevice3 developer dvt screenshot --tunnel "$ID" "$out" >/dev/null 2>&1 \
+        || { rm -f "$out"; die "iPhone screenshot failed: is 'sudo pymobiledevice3 remote tunneld' running and the phone unlocked?"; } ;;
+  esac
+  [[ -s $out ]] || { rm -f "$out"; die "empty screenshot (screen on and unlocked?)"; }
+  saved "$out"
+  (( $(stat -f %z "$out") < 50000 )) && print -u2 "devshot: note: the picture looks blank — is the screen on and unlocked?"
+  return 0
+}
+
+pull_one() {  # pull a phone file unless already here; prints the local path
+  local remote=$1
+  local local_path="$DIR/${remote:t}"
+  [[ -e $local_path ]] && return 1
+  adb -s "$ID" pull -a "$remote" "$local_path" >/dev/null 2>&1 || return 1
+  print -r -- "$local_path"
+}
+list_phone_pictures() {  # newest first, full paths
+  local d
+  for d in $PHONE_DIRS; do
+    adb -s "$ID" shell "ls -t $d 2>/dev/null" | tr -d '\r' | grep -iE '\.(png|jpe?g|webp|heic|mp4)$' | sed "s#^#$d/#"
+  done
+}
+android_only() { [[ $KIND == android || $KIND == emu ]] || die "'$1' works for Android only (iOS has no way to read the camera roll over USB from the terminal)"; }
+
+# ---------- commands ----------
+case ${1:-} in
+  "") usage; exit 0 ;;
+  list)
+    rows=(${(f)"$(all_rows)"})
+    (( ${#rows} )) || { print "no devices found"; exit 0; }
+    printf '%-8s %-40s %s\n' TYPE ID NAME
+    for r in $rows; do p=("${(@s:	:)r}"); printf '%-8s %-40s %s\n' "$p[1]" "$p[2]" "${p[3]:-}"; done
+    exit 0 ;;
+  open) mkdir -p "$DIR"; open "$DIR"; exit 0 ;;
+  help|-h|--help) usage; exit 0 ;;
+esac
+
+# first word is a target unless it is a command
+TARGET=""
+case ${1:-} in
+  now|watch|last) ;;
+  *) TARGET=$1; shift ;;
+esac
+CMD=${1:-now}
+pick "$TARGET"
+mkdir -p "$DIR"
+
+case $CMD in
+  now) screenshot ;;
+  last)
+    android_only last
+    list_phone_pictures | head -n "${2:-1}" | while read -r f; do
+      p=$(pull_one "$f") && print "pulled: $p" || print "already here: $DIR/${f:t}"
+    done ;;
+  watch)
+    android_only watch
+    print "devshot: watching $NAME ($ID) → $DIR   (Ctrl-C to stop)"
+    typeset -A seen
+    for f in ${(f)"$(list_phone_pictures)"}; do seen[$f]=1; done   # ignore what is already there
+    while true; do
+      adb -s "$ID" get-state >/dev/null 2>&1 || { sleep 3; continue; }  # unplugged: wait
+      for f in ${(f)"$(list_phone_pictures | head -n 20)"}; do
+        [[ -n $f && -z ${seen[$f]:-} ]] || continue
+        seen[$f]=1
+        sleep 1   # let the phone finish writing the file
+        if p=$(pull_one "$f"); then
+          copy_to_clipboard "$p"
+          print "$(date +%H:%M:%S)  new: $p"
+          osascript -e "display notification \"${p:t}\" with title \"devshot\" subtitle \"from $NAME\"" 2>/dev/null
+        fi
+      done
+      sleep "$INTERVAL"
+    done ;;
+  *) die "unknown command '$CMD' (try: devshot -h)" ;;
+esac
