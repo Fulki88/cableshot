@@ -50,6 +50,10 @@ quickest way to exercise the discovery code without taking a picture.
   with `adb shell ls -t`, and `pull_one` skips files already present locally (dedupe is by filename).
   `watch` snapshots the existing files first so only new ones are pulled, then polls every
   `CABLESHOT_INTERVAL` seconds and survives the phone being unplugged.
+- **`-p` (path only) is the agent/script interface:** stdout carries only saved file paths, one per
+  line, with no clipboard or notification side effects; status text goes to stderr. Keep it that way
+  when adding commands: coding agents on this machine are told to take every device screenshot with
+  `cableshot -p` and to extend this script when it lacks something.
 - **macOS-specific pieces:** clipboard and notifications via `osascript`, file size via `stat -f %z`,
   `open` for the folder. Keep these in mind if portability ever comes up.
 

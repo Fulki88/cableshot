@@ -17,6 +17,7 @@
 #   phone if one is plugged in, else the only other device.
 #
 # Options: -d <dir>  save somewhere else (default ~/Pictures/cableshot)
+#          -p        print only the file path(s), no clipboard/notification (scripts, AI agents)
 # Env: CABLESHOT_DIR, CABLESHOT_TARGET (default target), CABLESHOT_INTERVAL (watch poll s, default 2)
 
 set -u
@@ -24,14 +25,16 @@ SELF=$0   # inside a zsh function $0 is the function name
 
 DIR="${CABLESHOT_DIR:-$HOME/Pictures/cableshot}"
 INTERVAL="${CABLESHOT_INTERVAL:-2}"
+PATH_ONLY=0
 PHONE_DIRS=(/sdcard/DCIM/Screenshots /sdcard/Pictures/Screenshots /sdcard/DCIM/Camera)
 
 die() { print -u2 "cableshot: $*"; exit 1; }
 usage() { sed -n '2,21p' "$SELF" | sed 's/^# \{0,1\}//'; }
 
-while getopts "d:h" opt; do
+while getopts "d:ph" opt; do
   case $opt in
     d) DIR=$OPTARG ;;
+    p) PATH_ONLY=1 ;;
     h) usage; exit 0 ;;
     *) exit 2 ;;
   esac
@@ -98,7 +101,10 @@ copy_to_clipboard() {  # PNG/JPEG file → macOS clipboard as an image
   [[ $f == *.jp*g ]] && kind="JPEG picture"
   osascript -e "set the clipboard to (read (POSIX file \"$f\") as $kind)" 2>/dev/null
 }
-saved() { copy_to_clipboard "$1" && print "saved + copied: $1" || print "saved: $1"; }
+saved() {
+  (( PATH_ONLY )) && { print -r -- "$1"; return; }
+  copy_to_clipboard "$1" && print "saved + copied: $1" || print "saved: $1"
+}
 
 screenshot() {
   local out="$DIR/${${NAME// /-}//[^A-Za-z0-9._-]/}_$(date +%Y%m%d_%H%M%S).png"
@@ -163,11 +169,12 @@ case $CMD in
   last)
     android_only last
     list_phone_pictures | head -n "${2:-1}" | while read -r f; do
-      p=$(pull_one "$f") && print "pulled: $p" || print "already here: $DIR/${f:t}"
+      if (( PATH_ONLY )); then pull_one "$f" || print -r -- "$DIR/${f:t}"
+      else p=$(pull_one "$f") && print "pulled: $p" || print "already here: $DIR/${f:t}"; fi
     done ;;
   watch)
     android_only watch
-    print "cableshot: watching $NAME ($ID) → $DIR   (Ctrl-C to stop)"
+    print -u2 "cableshot: watching $NAME ($ID) → $DIR   (Ctrl-C to stop)"
     typeset -A seen
     for f in ${(f)"$(list_phone_pictures)"}; do seen[$f]=1; done   # ignore what is already there
     while true; do
@@ -177,6 +184,7 @@ case $CMD in
         seen[$f]=1
         sleep 1   # let the phone finish writing the file
         if p=$(pull_one "$f"); then
+          (( PATH_ONLY )) && { print -r -- "$p"; continue; }
           copy_to_clipboard "$p"
           print "$(date +%H:%M:%S)  new: $p"
           osascript -e "display notification \"${p:t}\" with title \"cableshot\" subtitle \"from $NAME\"" 2>/dev/null
