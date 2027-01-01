@@ -55,6 +55,7 @@ specific instead of guessing.
 | | |
 |---|---|
 | `-d <dir>` / `CABLESHOT_DIR` | where pictures are saved (default `~/Pictures/cableshot`) |
+| `-p` | print only the saved file path(s) on stdout; no clipboard, no notification (for scripts and AI agents) |
 | `CABLESHOT_TARGET` | default target, e.g. `export CABLESHOT_TARGET=sim` |
 | `CABLESHOT_INTERVAL` | how often `watch` checks the phone, in seconds (default 2) |
 
