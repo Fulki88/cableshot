@@ -1,9 +1,9 @@
 #!/bin/sh
-# Link bin/devshot into a folder on your PATH (default ~/bin).
+# Link bin/cableshot into a folder on your PATH (default ~/bin).
 set -e
 dest="${1:-$HOME/bin}"
-src="$(cd "$(dirname "$0")" && pwd)/bin/devshot"
+src="$(cd "$(dirname "$0")" && pwd)/bin/cableshot"
 mkdir -p "$dest"
-ln -sf "$src" "$dest/devshot"
-echo "linked $dest/devshot -> $src"
+ln -sf "$src" "$dest/cableshot"
+echo "linked $dest/cableshot -> $src"
 case ":$PATH:" in *":$dest:"*) ;; *) echo "note: $dest is not on your PATH; add it to your shell profile";; esac

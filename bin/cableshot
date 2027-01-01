@@ -1,32 +1,32 @@
 #!/bin/zsh
-# devshot — get pictures from a phone, emulator or simulator onto this Mac.
+# cableshot — get pictures from a phone, emulator or simulator onto this Mac.
 #
-#   devshot                     (nothing) show this help
-#   devshot <target>            screenshot now → saved + copied to the clipboard
-#   devshot now                 screenshot of the default device (see below)
-#   devshot [target] watch      Android: every screenshot/photo taken ON the phone lands here
-#   devshot [target] last [n]   Android: pull the last n screenshots/photos from the phone
-#   devshot list                show every device devshot can see
-#   devshot open                open the folder
+#   cableshot                     (nothing) show this help
+#   cableshot <target>            screenshot now → saved + copied to the clipboard
+#   cableshot now                 screenshot of the default device (see below)
+#   cableshot [target] watch      Android: every screenshot/photo taken ON the phone lands here
+#   cableshot [target] last [n]   Android: pull the last n screenshots/photos from the phone
+#   cableshot list                show every device cableshot can see
+#   cableshot open                open the folder
 #
 # target (put it first):
 #   android | a     the real Android phone              ios | i     the real iPhone (ipad: iPad)
 #   emu     | e     an Android emulator                  sim | s     a booted iOS simulator
-#   or any serial / UDID / name from `devshot list` (part of a name is fine: "fold", "iPad")
-#   "now" / watch / last without a target: DEVSHOT_TARGET if set, else the real Android
+#   or any serial / UDID / name from `cableshot list` (part of a name is fine: "fold", "iPad")
+#   "now" / watch / last without a target: CABLESHOT_TARGET if set, else the real Android
 #   phone if one is plugged in, else the only other device.
 #
-# Options: -d <dir>  save somewhere else (default ~/Pictures/devshot)
-# Env: DEVSHOT_DIR, DEVSHOT_TARGET (default target), DEVSHOT_INTERVAL (watch poll s, default 2)
+# Options: -d <dir>  save somewhere else (default ~/Pictures/cableshot)
+# Env: CABLESHOT_DIR, CABLESHOT_TARGET (default target), CABLESHOT_INTERVAL (watch poll s, default 2)
 
 set -u
 SELF=$0   # inside a zsh function $0 is the function name
 
-DIR="${DEVSHOT_DIR:-$HOME/Pictures/devshot}"
-INTERVAL="${DEVSHOT_INTERVAL:-2}"
+DIR="${CABLESHOT_DIR:-$HOME/Pictures/cableshot}"
+INTERVAL="${CABLESHOT_INTERVAL:-2}"
 PHONE_DIRS=(/sdcard/DCIM/Screenshots /sdcard/Pictures/Screenshots /sdcard/DCIM/Camera)
 
-die() { print -u2 "devshot: $*"; exit 1; }
+die() { print -u2 "cableshot: $*"; exit 1; }
 usage() { sed -n '2,21p' "$SELF" | sed 's/^# \{0,1\}//'; }
 
 while getopts "d:h" opt; do
@@ -57,7 +57,7 @@ sim_rows() {
   xcrun simctl list devices booted 2>/dev/null | sed -nE 's/^ +(.+) \(([0-9A-F-]{36})\) \(Booted\).*/sim	\2	\1/p'
 }
 ios_rows() {
-  local f; f=$(mktemp -t devshot)
+  local f; f=$(mktemp -t cableshot)
   xcrun devicectl list devices --json-output "$f" >/dev/null 2>&1 || { rm -f "$f"; return 0; }
   /usr/bin/python3 - "$f" <<'PY' 2>/dev/null
 import json, sys
@@ -75,7 +75,7 @@ all_rows() { android_rows; sim_rows; ios_rows; }
 
 # ---------- pick the target ----------
 pick() {  # $1 = target word or ""
-  local want=${1:-${DEVSHOT_TARGET:-}} rows matches
+  local want=${1:-${CABLESHOT_TARGET:-}} rows matches
   rows=(${(f)"$(all_rows)"})
   (( ${#rows} )) || die "no device found (Android: USB debugging on? Simulator: booted? iPhone: unlocked + trusted?)"
   case ${want:l} in
@@ -87,8 +87,8 @@ pick() {  # $1 = target word or ""
     ipad) matches=(${(M)rows:#ios	*[Ii][Pp]ad*}) ;;
     *) local r; matches=(); for r in $rows; do [[ ${r:l} == *${want:l}* ]] && matches+=($r); done ;;
   esac
-  (( ${#matches} )) || die "no '${want:-default}' device. Run: devshot list"
-  (( ${#matches} == 1 )) || { print -u2 "devshot: several match '${want:-default}':"; print -lu2 -- ${matches//	/   }; die "be more specific (a serial, UDID or part of the name)"; }
+  (( ${#matches} )) || die "no '${want:-default}' device. Run: cableshot list"
+  (( ${#matches} == 1 )) || { print -u2 "cableshot: several match '${want:-default}':"; print -lu2 -- ${matches//	/   }; die "be more specific (a serial, UDID or part of the name)"; }
   local parts=("${(@s:	:)matches[1]}")
   KIND=$parts[1]; ID=$parts[2]; NAME=${parts[3]:-$parts[2]}
 }
@@ -116,7 +116,7 @@ screenshot() {
   esac
   [[ -s $out ]] || { rm -f "$out"; die "empty screenshot (screen on and unlocked?)"; }
   saved "$out"
-  (( $(stat -f %z "$out") < 50000 )) && print -u2 "devshot: note: the picture looks blank — is the screen on and unlocked?"
+  (( $(stat -f %z "$out") < 50000 )) && print -u2 "cableshot: note: the picture looks blank — is the screen on and unlocked?"
   return 0
 }
 
@@ -167,7 +167,7 @@ case $CMD in
     done ;;
   watch)
     android_only watch
-    print "devshot: watching $NAME ($ID) → $DIR   (Ctrl-C to stop)"
+    print "cableshot: watching $NAME ($ID) → $DIR   (Ctrl-C to stop)"
     typeset -A seen
     for f in ${(f)"$(list_phone_pictures)"}; do seen[$f]=1; done   # ignore what is already there
     while true; do
@@ -179,10 +179,10 @@ case $CMD in
         if p=$(pull_one "$f"); then
           copy_to_clipboard "$p"
           print "$(date +%H:%M:%S)  new: $p"
-          osascript -e "display notification \"${p:t}\" with title \"devshot\" subtitle \"from $NAME\"" 2>/dev/null
+          osascript -e "display notification \"${p:t}\" with title \"cableshot\" subtitle \"from $NAME\"" 2>/dev/null
         fi
       done
       sleep "$INTERVAL"
     done ;;
-  *) die "unknown command '$CMD' (try: devshot -h)" ;;
+  *) die "unknown command '$CMD' (try: cableshot -h)" ;;
 esac
